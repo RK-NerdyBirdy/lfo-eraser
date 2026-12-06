@@ -1,0 +1,28 @@
+# Datasets & cache (mandatory per R1)
+data/raw/
+data/cache/
+
+# Virtual environments (mandatory per R1)
+.venv/
+venv/
+
+# Python bytecode & caches (mandatory per R1 + compiled extensions)
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+.pytest_cache/
+
+# Model checkpoints, serialized tables, archives (mandatory per R1)
+*.pt
+*.pth
+*.parquet
+*.zip
+
+# Jupyter checkpoints (mandatory per R1)
+.ipynb_checkpoints/
+
+# Secrets & OS metadata (safe hygiene; does not hide tracked configs/docs/results)
+.env
+.DS_Store
+Thumbs.db

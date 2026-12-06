@@ -1,0 +1,391 @@
+# LFO-Eraser Default Configuration
+# Sources:
+#   - LFO-Eraser Reproduction and Modification Blueprint.md (docs/)
+#   - Zhang, Lu & Sang, IEEE TMM Vol. 28 (2026), pp. 4270-4285
+#   - Project initialization specification (ORIGINAL_REQUEST.md R1-R3)
+
+project:
+  name: "lfo-eraser"
+  base_paper:
+    title: "Inference-Time Rule Eraser: Fair Recognition via Distilling and Removing Biased Rules"
+    authors: ["Yi Zhang", "Dongyuan Lu", "Jitao Sang"]
+    venue: "IEEE Transactions on Multimedia"
+    volume: 28
+    year: 2026
+    pages: "4270-4285"
+    doi: "10.1109/TMM.2026.3654438"
+
+paths:
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  cache_dir: "data/cache"
+  docs_dir: "docs"
+  external_dir: "external"
+  results_dir: "results"
+  tables_dir: "results/tables"
+  figures_dir: "results/figures"
+  logs_dir: "results/logs"
+  manifest_file: "data/DATA_MANIFEST.md"
+
+# ---------------------------------------------------------------------------
+# Probability Smoothing (Blueprint Section 2.2)
+# Rule: use one alpha per backbone across all methods.
+# ---------------------------------------------------------------------------
+smoothing:
+  alpha_float64: 1.0e-12        # log-softmax, float64 torch, scikit-learn LR / MLP
+  alpha_float32: 1.0e-7         # float32 outputs only, including XGBoost
+  rf_n_estimators: 500          # T = 500 trees
+  alpha_rf_numerator: 0.5
+  alpha_random_forest: 0.001    # 0.5 / T = 0.5 / 500
+  sensitivity_grid:
+    - 1.0e-12
+    - 1.0e-7
+    - 1.0e-4
+    - 1.0e-2
+
+# ---------------------------------------------------------------------------
+# Reproducibility Seeds & Cross-Validation / Split Protocol (Blueprint 1B, Part 4)
+# ---------------------------------------------------------------------------
+splits:
+  d_l_fraction: 0.8333333333333334   # 5/6 of training pool for deployed model M
+  d_s_fraction: 0.16666666666666666  # 1/6 of training pool for calibration set D_S
+  stratify_on: ["y", "b"]
+
+  vision:
+    seeds: [0, 1, 2]                 # Controls D_L/D_S split, initialization, DataLoader order
+
+  tabular:
+    outer_cv_folds: 10               # Stratified on (Y, B)
+    outer_cv_seed: 42                # Saved seed for 10-fold outer split
+    d_l_d_s_split_seed: 42           # Saved base seed for 5/6 vs 1/6 split inside 9-fold train block
+    inner_cv_folds: 5                # Inner 5-fold CV in D_L (for M) and 5-fold cross-fit in D_S (for q, T, lambda, nu)
+    inner_cv_seed: 42
+    fold_model_seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+# ---------------------------------------------------------------------------
+# Datasets (Blueprint 1C, Part 4, and ORIGINAL_REQUEST R2-R3)
+# Note: Adult Census is added for multi-bias tabular evaluation;
+#       C-MNIST and ImageNet-B from the base paper are excluded from scope.
+# ---------------------------------------------------------------------------
+datasets:
+  compas:
+    modality: "tabular"
+    raw_dir: "data/raw/compas"
+    raw_file: "data/raw/compas/compas-scores-two-years.csv"
+    source_url: "https://raw.githubusercontent.com/propublica/compas-analysis/master/compas-scores-two-years.csv"
+    fallback_urls:
+      - "https://raw.githubusercontent.com/tailequy/fairness_dataset/main/experiments/data/compas-scores-two-years_clean.csv"
+    duplicate_header_columns: ["decile_score", "priors_count"]
+    target_col: "two_year_recid"
+    positive_label: 1
+    bias_col: "race"
+    primary_groups: ["African-American", "Caucasian"]
+    sensitivity_groups: ["Caucasian", "Non-Caucasian"]
+    exclude_bias_from_features: true   # Primary arm; run race-included sensitivity arm separately
+    propublica_filter:
+      days_b_screening_arrest_min: -30
+      days_b_screening_arrest_max: 30
+      is_recid_exclude: -1
+      c_charge_degree_exclude: "O"
+      score_text_exclude: "N/A"
+    expected_counts:
+      raw_rows: 7214
+      filtered_total: 6172
+      primary_total: 5278
+      african_american: 3175
+      caucasian: 2103
+    default_features:
+      - "age"
+      - "sex"
+      - "juv_fel_count"
+      - "juv_misd_count"
+      - "juv_other_count"
+      - "priors_count"
+      - "c_charge_degree"
+    drop_columns:
+      - "decile_score"
+      - "score_text"
+      - "v_decile_score"
+      - "v_score_text"
+      - "is_recid"
+      - "c_jail_in"
+      - "c_jail_out"
+      - "r_jail_in"
+      - "r_jail_out"
+    split_mode: "tabular_10fold_cv"
+
+  lsac:
+    modality: "tabular"
+    raw_dir: "data/raw/lsac"
+    raw_file: "data/raw/lsac/law_school_clean.csv"
+    source_url: "https://raw.githubusercontent.com/tailequy/fairness_dataset/main/experiments/data/law_school_clean.csv"
+    primary_repo_url: "https://github.com/tailequy/fairness_dataset"
+    primary_repo_path: "experiments/data/law_school_clean.csv"
+    fallback_urls:
+      - "https://raw.githubusercontent.com/tailequy/fairness_dataset/main/Law_school/law_dataset.arff"
+      - "https://raw.githubusercontent.com/damtharvey/law-school-dataset/main/law_dataset.csv"
+    target_col: "pass_bar"
+    positive_label: 1
+    bias_col: "race"
+    bias_groups: ["White", "Non-White"]
+    bias_binarization:
+      privileged: "White"
+      unprivileged: "Non-White"
+    exclude_bias_from_features: true   # Primary arm; run race-included sensitivity arm separately
+    leaky_exclude_columns:
+      - "dnn_bar_pass_prediction"
+      - "bar_pass_prediction"
+      - "prediction"
+      - "bar_passed"
+      - "bar1"
+      - "bar2"
+    leaky_exclude_suffix: "_prediction"
+    default_features:
+      - "decile1b"
+      - "decile3"
+      - "lsat"
+      - "ugpa"
+      - "zfygpa"
+      - "zgpa"
+      - "fulltime"
+      - "fam_inc"
+      - "male"
+      - "tier"
+    grade_sensitivity_exclude: ["zfygpa", "zgpa"]
+    expected_counts:
+      total_rows: 20798
+      white: 17491
+      non_white: 3307
+    split_mode: "tabular_10fold_cv"
+
+  adult:
+    modality: "tabular"
+    raw_dir: "data/raw/adult"
+    raw_file: "data/raw/adult/adult.csv"
+    openml:
+      name: "adult"
+      version: 2
+      data_id: 1590
+    uci_fallback:
+      data_url: "https://archive.ics.uci.edu/ml/machine-learning-databases/adult/adult.data"
+      test_url: "https://archive.ics.uci.edu/ml/machine-learning-databases/adult/adult.test"
+      names_url: "https://archive.ics.uci.edu/ml/machine-learning-databases/adult/adult.names"
+    expected_counts:
+      total_rows: 48842
+    target_col: "class"                # OpenML v2 target ('>50K' / '<=50K'); alias 'income' in UCI fallback
+    positive_label: ">50K"
+    bias_cols: ["sex", "race"]         # Multi-bias tabular attributes preserved in raw CSV
+    race_primary_group: "White"
+    race_binarization:
+      privileged: "White"
+      unprivileged: "Non-White"
+    exclude_bias_from_features: true
+    split_mode: "tabular_10fold_cv"
+
+  celeba:
+    modality: "vision"
+    raw_dir: "data/raw/celeba"
+    img_dir: "data/raw/celeba/img_align_celeba"
+    attr_file: "data/raw/celeba/list_attr_celeba.txt"
+    partition_file: "data/raw/celeba/list_eval_partition.txt"
+    kaggle_slug: "jessicali9530/celeba-dataset"
+    hf_mirror: "Yuehao/celeba"
+    hf_parquet_fallback: "flwrlabs/celeba"
+    target_cols: ["Blond_Hair", "Big_Nose", "Attractive"]
+    primary_gate_target: "Blond_Hair"
+    bias_col: "Male"                   # 1 = Male, 0 = Female after mapping
+    required_attributes: ["Blond_Hair", "Big_Nose", "Attractive", "Male"]
+    raw_attr_values: [-1, 1]
+    mapped_attr_values:
+      negative: 0
+      positive: 1
+    partitions:
+      0: "train"                       # ~162,770 images -> D_L ~135,642, D_S ~27,128
+      1: "val"                         # ~19,867 images
+      2: "test"                        # ~19,962 images
+    expected_counts:
+      total: 202599
+      train: 162770
+      val: 19867
+      test: 19962
+    split_mode: "official_train_5_6_1_6"
+
+  utkface:
+    modality: "vision"
+    raw_dir: "data/raw/utkface"
+    malformed_log: "data/raw/utkface/malformed_files.log"
+    kaggle_slug: "jangedoo/utkface-new"
+    hf_mirror: "py97/UTKFace-Cropped"
+    hf_archive: "UTKFace.tar.gz"
+    hf_fallbacks:
+      - "nu-delta/utkface"
+      - "nlphuji/utk_faces"
+    filename_pattern: "[age]_[gender]_[race]_[datetime].jpg"
+    filename_regex: "^(?P<age>\\d+)_(?P<gender>[01])_(?P<race>[0-4])_(?P<datetime>\\d+)\\.jpg(\\.chip\\.jpg)?$"
+    valid_extensions: [".jpg", ".jpg.chip.jpg"]
+    expected_valid_range: [20000, 23708]
+    target_col: "gender"               # 0 = Male, 1 = Female
+    bias_col: "race_binary"            # 0 = White (race==0), 1 = Non-White (race in {1,2,3,4})
+    white_race_id: 0
+    gender_map:
+      0: "Male"
+      1: "Female"
+    race_map:
+      0: "White"
+      1: "Black"
+      2: "Asian"
+      3: "Indian"
+      4: "Others"
+    bias_alignment: 0.9                # 90% bias-aligned training pool (UTKFace(0.9))
+    test_smallest_cell_fraction: 0.20  # Hold out balanced 4-cell test set first (20% of smallest cell, per cell)
+    val_fraction: 0.10                 # 10% validation split after test holdout
+    split_mode: "utkface_aligned_pool_5_6_1_6"
+
+  urbancars:
+    modality: "vision"
+    raw_dir: "data/raw/urbancars"
+    external_repo_dir: "external/Whac-A-Mole"
+    repo_url: "https://github.com/facebookresearch/Whac-A-Mole"
+    setup_instructions_file: "data/raw/urbancars/SETUP_INSTRUCTIONS.md"
+    target_col: "obj"
+    target_classes: ["urban", "country"]
+    bias_cols: ["bg", "co_obj"]
+    train_correlation: 0.95
+    train_correlation_bg: 0.95
+    train_correlation_co_obj: 0.95
+    doubly_uncommon_fraction_per_class: 0.0025
+    val_test_distribution: "balanced"
+    primary_split_mode: "official_train_5_6_1_6"
+    secondary_arm:
+      name: "half_balanced_val_as_ds"
+      val_ds_fraction: 0.5             # Half balanced val as D_S, half for selection
+
+# ---------------------------------------------------------------------------
+# Models & Training Hyperparameters (Blueprint 1B, 2.3, Part 3)
+# ---------------------------------------------------------------------------
+models:
+  vision:
+    deployed_m:
+      backbone: "resnet34"             # Base default; also supports vit_b_32, vit_b_16, vit_l_14, vit_h_14, resnet101
+      weights: "IMAGENET1K_V1"
+      input_size: 224
+      optimizer: "SGD"
+      lr: 1.0e-3
+      momentum: 0.9
+      weight_decay: 1.0e-4
+      batch_size: 128
+      epochs: 20
+      checkpoint_metric: "val_accuracy"
+      transforms:
+        celeba_center_crop: 178
+        resize: 224
+        train_random_horizontal_flip: true
+        eval_random_horizontal_flip: false
+        normalize_mean: [0.485, 0.456, 0.406]
+        normalize_std: [0.229, 0.224, 0.225]
+      baselines:
+        advdebias_weight_grid: [0.1, 0.5, 1.0]
+    patch_g:
+      backbone: "resnet18"
+      weights: "IMAGENET1K_V1"
+      input_size: 224
+      optimizer: "Adam"
+      lr: 1.0e-4
+      weight_decay: 1.0e-4
+      batch_size: 128
+      epochs: 100
+      checkpoint_strategy: "final_epoch_weights"
+    group_classifier_q:
+      backbone: "resnet18"
+      weights: "IMAGENET1K_V1"
+      input_size: 224
+      optimizer: "Adam"
+      lr: 1.0e-4
+      weight_decay: 1.0e-4
+      batch_size: 128
+      epochs: 100
+      checkpoint_strategy: "final_epoch_weights"
+      calibration: "temperature_scaling_inner_folds_ds"
+
+  tabular:
+    primary_m: "mlp"
+    deployed_m:
+      mlp:
+        hidden_dims: [64, 32]
+        activation: "relu"
+        dropout: 0.2
+        optimizer: "Adam"
+        lr: 1.0e-3
+        weight_decay: 1.0e-4
+        batch_size: 256
+        early_stopping_patience: 10
+      search_grids:
+        logistic_regression:
+          C: [0.01, 0.1, 1.0, 10.0]
+        random_forest:
+          n_estimators: 500
+          max_depth: [6, 12, null]
+          min_samples_leaf: [1, 5, 20]
+        xgboost:
+          max_depth: [3, 5, 7]
+          learning_rate: [0.03, 0.1]
+          subsample: [0.8, 1.0]
+          early_stopping: true
+        mlp:
+          hidden_dims:
+            - [64, 32]
+            - [128, 64]
+          weight_decay: [1.0e-4, 1.0e-3]
+    patch_g:
+      architecture: "mlp"
+      hidden_dims: [32]
+      activation: "relu"
+      optimizer: "Adam"
+      lr: 1.0e-3
+      weight_decay: 1.0e-4
+      batch_size: 256
+      epochs: 100
+      checkpoint_strategy: "final_epoch_weights"
+    group_classifier_q:
+      primary_architecture: "mlp"      # Same 1-hidden-layer 32-unit MLP as G; also evaluate logistic_regression
+      candidates: ["mlp", "logistic_regression"]
+      hidden_dims: [32]
+      optimizer: "Adam"
+      lr: 1.0e-3
+      weight_decay: 1.0e-4
+      batch_size: 256
+      epochs: 100
+      calibration: "temperature_scaling_inner_folds_ds"
+
+# ---------------------------------------------------------------------------
+# LFO-Eraser & Audit Parameters (Blueprint Part 1D, Part 2, Part 4)
+# ---------------------------------------------------------------------------
+lfo:
+  lambda_default: 1.0
+  lambda_grid: [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+  lambda_selection_max_avg_acc_drop_pp: 1.0
+  lambda_tie_break_target: 1.0
+  nu_grid: [0, 5, 20, 80, .inf]
+  fig8_calibration_ratios: [0.001, 0.01, 0.04, 0.1, 0.2]
+  fig9_alpha_bias_aligned_range: [0.3, 0.9]
+
+audit:
+  min_cell_flag: 30                    # Stop on empty cell (0); flag cells with n < 30
+  bootstrap_resamples: 1000
+  outlier_iqr_fence: 1.5               # Cap features on D_L (for M) / D_S train folds (for q, G); never drop D_S/test rows
+  nadeau_bengio_variance_factor: 0.2111111111111111  # 1/10 + 1/9 for 10-fold tabular CV
+  gaussian_eo_checks:
+    variance_ratio_min: 0.8
+    variance_ratio_max: 1.25
+    ks_max_distance: 0.05
+    recall_tolerance_pp: 3.0
+    eo_tolerance_pp: 3.0
+    auc_tolerance: 0.02
+    balanced_acc_loss_max_pp: 1.0
+  celeba_blonde_gate:
+    vanilla_reported: {avg: 82.39, worst: 46.13, eo: 22.06}
+    vanilla_tolerances_pp: {avg: 3.0, worst: 8.0, eo: 4.0}
+    eraser_reported: {avg: 91.54, worst: 85.64, eo: 6.24}
+    q_min_balanced_accuracy: 0.95
+    g4_max_avg_acc_drop_pp: 1.0
+    g5_max_eo_diff_pp: 3.0
